@@ -25,6 +25,10 @@ VectorTrackContainerBase::VectorTrackContainerBase(
       m_params{other.m_params},
       m_cov{other.m_cov},
       m_referenceSurfaces{other.m_referenceSurfaces},
+      m_referenceSurfaceLists{other.m_referenceSurfaceLists},
+      m_referenceParameterLists{other.m_referenceParameterLists},
+      m_referenceCovarianceLists{other.m_referenceCovarianceLists},
+      m_referenceReachedLists{other.m_referenceReachedLists},
       m_nMeasurements{other.m_nMeasurements},
       m_nHoles{other.m_nHoles},
       m_chi2{other.m_chi2},
@@ -49,6 +53,11 @@ VectorTrackContainer::IndexType VectorTrackContainer::addTrack_impl() {
   m_params.emplace_back();
   m_cov.emplace_back();
   m_referenceSurfaces.emplace_back();
+
+  m_referenceSurfaceLists.emplace_back();
+  m_referenceParameterLists.emplace_back();
+  m_referenceCovarianceLists.emplace_back();
+  m_referenceReachedLists.emplace_back();
 
   m_nMeasurements.emplace_back();
   m_nHoles.emplace_back();
@@ -85,6 +94,11 @@ void VectorTrackContainer::removeTrack_impl(IndexType itrack) {
   erase(m_params);
   erase(m_cov);
   erase(m_referenceSurfaces);
+
+  erase(m_referenceSurfaceLists);
+  erase(m_referenceParameterLists);
+  erase(m_referenceCovarianceLists);
+  erase(m_referenceReachedLists);
 
   erase(m_nMeasurements);
   erase(m_nHoles);
@@ -130,6 +144,11 @@ void VectorTrackContainer::reserve(IndexType size) {
   m_cov.reserve(size);
   m_referenceSurfaces.reserve(size);
 
+  m_referenceSurfaceLists.reserve(size);
+  m_referenceParameterLists.reserve(size);
+  m_referenceCovarianceLists.reserve(size);
+  m_referenceReachedLists.reserve(size);
+
   m_nMeasurements.reserve(size);
   m_nHoles.reserve(size);
 
@@ -152,6 +171,11 @@ void VectorTrackContainer::clear() {
   m_params.clear();
   m_cov.clear();
   m_referenceSurfaces.clear();
+
+  m_referenceSurfaceLists.clear();
+  m_referenceParameterLists.clear();
+  m_referenceCovarianceLists.clear();
+  m_referenceReachedLists.clear();
 
   m_nMeasurements.clear();
   m_nHoles.clear();
