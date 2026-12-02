@@ -122,13 +122,15 @@ class VectorTrackContainerBase {
     assert(result);
     result = result && m_referenceSurfaces.size() == size;
     assert(result);
-    result = result && m_referenceSurfaceLists.size() == size;
+    result = result && m_referenceSurfaceReached.size() == size;
     assert(result);
-    result = result && m_referenceParameterLists.size() == size;
+    result = result && m_secondaryReferenceSurfaces.size() == size;
     assert(result);
-    result = result && m_referenceCovarianceLists.size() == size;
+    result = result && m_secondaryReferenceParameters.size() == size;
     assert(result);
-    result = result && m_referenceReachedLists.size() == size;
+    result = result && m_secondaryReferenceCovariances.size() == size;
+    assert(result);
+    result = result && m_secondaryReferenceReached.size() == size;
     assert(result);
     result = result && m_nMeasurements.size() == size;
     assert(result);
@@ -150,18 +152,27 @@ class VectorTrackContainerBase {
     return result;
   }
 
-  bool checkReferenceListConsistency(IndexType itrack) const {
-    std::size_t size = m_referenceSurfaceLists[itrack].size();
+  bool checkSecondaryReferenceConsistency(IndexType itrack) const {
+    std::size_t size = m_secondaryReferenceSurfaces[itrack].size();
 
     bool result = true;
-    result = result && m_referenceParameterLists[itrack].size() == size;
+    // The following reference surfaces require the first one
+    result = result && (size == 0 || m_referenceSurfaces[itrack] != nullptr);
     assert(result);
-    result = result && m_referenceCovarianceLists[itrack].size() == size;
+    result = result && m_secondaryReferenceParameters[itrack].size() == size;
     assert(result);
-    result = result && m_referenceReachedLists[itrack].size() == size;
+    result = result && m_secondaryReferenceCovariances[itrack].size() == size;
+    assert(result);
+    result = result && m_secondaryReferenceReached[itrack].size() == size;
     assert(result);
 
     return result;
+  }
+
+  void checkReferenceSurfaceIndex(IndexType itrack, std::size_t iref) const {
+    if (iref >= nReferenceSurfaces_impl(itrack)) {
+      throw std::out_of_range("Reference surface index out of range");
+    }
   }
 
  public:
@@ -177,18 +188,52 @@ class VectorTrackContainerBase {
     return m_referenceSurfaces[itrack].get();
   }
 
+  // The first reference surface is the reference surface of the track, the
+  // following ones are stored in the per-track lists
+
   std::size_t nReferenceSurfaces_impl(IndexType itrack) const {
-    assert(checkReferenceListConsistency(itrack));
-    return m_referenceSurfaceLists[itrack].size();
+    assert(checkSecondaryReferenceConsistency(itrack));
+    if (m_referenceSurfaces[itrack] == nullptr) {
+      return 0;
+    }
+    return 1 + m_secondaryReferenceSurfaces[itrack].size();
   }
 
   const Surface* referenceSurfaceAt_impl(IndexType itrack,
                                          std::size_t iref) const {
-    return m_referenceSurfaceLists[itrack].at(iref).get();
+    checkReferenceSurfaceIndex(itrack, iref);
+    if (iref == 0) {
+      return m_referenceSurfaces[itrack].get();
+    }
+    return m_secondaryReferenceSurfaces[itrack][iref - 1].get();
   }
 
   bool referenceSurfaceReached_impl(IndexType itrack, std::size_t iref) const {
-    return m_referenceReachedLists[itrack].at(iref);
+    checkReferenceSurfaceIndex(itrack, iref);
+    if (iref == 0) {
+      return m_referenceSurfaceReached[itrack];
+    }
+    return m_secondaryReferenceReached[itrack][iref - 1];
+  }
+
+  ConstParameters constReferenceParametersAt(IndexType itrack,
+                                             std::size_t iref) const {
+    checkReferenceSurfaceIndex(itrack, iref);
+    if (iref == 0) {
+      return ConstParameters{m_params[itrack].data()};
+    }
+    return ConstParameters{
+        m_secondaryReferenceParameters[itrack][iref - 1].data()};
+  }
+
+  ConstCovariance constReferenceCovarianceAt(IndexType itrack,
+                                             std::size_t iref) const {
+    checkReferenceSurfaceIndex(itrack, iref);
+    if (iref == 0) {
+      return ConstCovariance{m_cov[itrack].data()};
+    }
+    return ConstCovariance{
+        m_secondaryReferenceCovariances[itrack][iref - 1].data()};
   }
 
   ParticleHypothesis particleHypothesis_impl(IndexType itrack) const {
@@ -213,18 +258,21 @@ class VectorTrackContainerBase {
       m_params;
   std::vector<typename detail_lt::FixedSizeTypes<eBoundSize>::Covariance> m_cov;
   std::vector<std::shared_ptr<const Surface>> m_referenceSurfaces;
+  // Whether the reference surface was reached
+  std::vector<bool> m_referenceSurfaceReached;
 
-  // Per-track lists of additional reference surfaces, the parameters
-  // and covariances at them, and whether each surface was reached
+  // Per-track lists of the reference surfaces following the first one, the
+  // parameters and covariances at them, and whether each surface was reached.
+  // The first reference surface is stored in the columns above.
   std::vector<std::vector<std::shared_ptr<const Surface>>>
-      m_referenceSurfaceLists;
+      m_secondaryReferenceSurfaces;
   std::vector<
       std::vector<typename detail_lt::FixedSizeTypes<eBoundSize>::Coefficients>>
-      m_referenceParameterLists;
+      m_secondaryReferenceParameters;
   std::vector<
       std::vector<typename detail_lt::FixedSizeTypes<eBoundSize>::Covariance>>
-      m_referenceCovarianceLists;
-  std::vector<std::vector<bool>> m_referenceReachedLists;
+      m_secondaryReferenceCovariances;
+  std::vector<std::vector<bool>> m_secondaryReferenceReached;
 
   std::vector<unsigned int> m_nMeasurements;
   std::vector<unsigned int> m_nHoles;
@@ -302,49 +350,78 @@ class VectorTrackContainer final : public detail_vtc::VectorTrackContainerBase {
   void reserve(IndexType size);
   void clear();
 
+  // Setting the reference surface marks it as reached, removing it removes
+  // all the following reference surfaces as well
   void setReferenceSurface_impl(IndexType itrack,
                                 std::shared_ptr<const Surface> surface) {
+    m_referenceSurfaceReached[itrack] = surface != nullptr;
+    if (surface == nullptr) {
+      m_secondaryReferenceSurfaces[itrack].clear();
+      m_secondaryReferenceParameters[itrack].clear();
+      m_secondaryReferenceCovariances[itrack].clear();
+      m_secondaryReferenceReached[itrack].clear();
+    }
     m_referenceSurfaces[itrack] = std::move(surface);
   }
 
   std::size_t addReferenceSurface_impl(IndexType itrack,
                                        std::shared_ptr<const Surface> surface) {
-    m_referenceSurfaceLists[itrack].push_back(std::move(surface));
-    m_referenceParameterLists[itrack].emplace_back().setZero();
-    m_referenceCovarianceLists[itrack].emplace_back().setZero();
-    m_referenceReachedLists[itrack].push_back(false);
-    assert(checkReferenceListConsistency(itrack));
-    return m_referenceSurfaceLists[itrack].size() - 1;
+    if (m_referenceSurfaces[itrack] == nullptr) {
+      // The first reference surface is the reference surface of the track
+      m_referenceSurfaces[itrack] = std::move(surface);
+      m_params[itrack].setZero();
+      m_cov[itrack].setZero();
+      m_referenceSurfaceReached[itrack] = false;
+      return 0;
+    }
+    m_secondaryReferenceSurfaces[itrack].push_back(std::move(surface));
+    m_secondaryReferenceParameters[itrack].emplace_back().setZero();
+    m_secondaryReferenceCovariances[itrack].emplace_back().setZero();
+    m_secondaryReferenceReached[itrack].push_back(false);
+    assert(checkSecondaryReferenceConsistency(itrack));
+    return m_secondaryReferenceSurfaces[itrack].size();
   }
 
   void clearReferenceSurfaces_impl(IndexType itrack) {
-    m_referenceSurfaceLists[itrack].clear();
-    m_referenceParameterLists[itrack].clear();
-    m_referenceCovarianceLists[itrack].clear();
-    m_referenceReachedLists[itrack].clear();
+    setReferenceSurface_impl(itrack, nullptr);
+    m_referenceSurfaceReached[itrack] = false;
   }
 
   Parameters referenceParametersAt_impl(IndexType itrack, std::size_t iref) {
-    return Parameters{m_referenceParameterLists[itrack].at(iref).data()};
+    checkReferenceSurfaceIndex(itrack, iref);
+    if (iref == 0) {
+      return Parameters{m_params[itrack].data()};
+    }
+    return Parameters{m_secondaryReferenceParameters[itrack][iref - 1].data()};
   }
 
   ConstParameters referenceParametersAt_impl(IndexType itrack,
                                              std::size_t iref) const {
-    return ConstParameters{m_referenceParameterLists[itrack].at(iref).data()};
+    return constReferenceParametersAt(itrack, iref);
   }
 
   Covariance referenceCovarianceAt_impl(IndexType itrack, std::size_t iref) {
-    return Covariance{m_referenceCovarianceLists[itrack].at(iref).data()};
+    checkReferenceSurfaceIndex(itrack, iref);
+    if (iref == 0) {
+      return Covariance{m_cov[itrack].data()};
+    }
+    return Covariance{
+        m_secondaryReferenceCovariances[itrack][iref - 1].data()};
   }
 
   ConstCovariance referenceCovarianceAt_impl(IndexType itrack,
                                              std::size_t iref) const {
-    return ConstCovariance{m_referenceCovarianceLists[itrack].at(iref).data()};
+    return constReferenceCovarianceAt(itrack, iref);
   }
 
   void setReferenceSurfaceReached_impl(IndexType itrack, std::size_t iref,
                                        bool reached) {
-    m_referenceReachedLists[itrack].at(iref) = reached;
+    checkReferenceSurfaceIndex(itrack, iref);
+    if (iref == 0) {
+      m_referenceSurfaceReached[itrack] = reached;
+      return;
+    }
+    m_secondaryReferenceReached[itrack][iref - 1] = reached;
   }
 
   void setParticleHypothesis_impl(
@@ -398,12 +475,12 @@ class ConstVectorTrackContainer final
 
   ConstParameters referenceParametersAt_impl(IndexType itrack,
                                              std::size_t iref) const {
-    return ConstParameters{m_referenceParameterLists[itrack].at(iref).data()};
+    return constReferenceParametersAt(itrack, iref);
   }
 
   ConstCovariance referenceCovarianceAt_impl(IndexType itrack,
                                              std::size_t iref) const {
-    return ConstCovariance{m_referenceCovarianceLists[itrack].at(iref).data()};
+    return constReferenceCovarianceAt(itrack, iref);
   }
 
   // END INTERFACE

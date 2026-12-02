@@ -25,10 +25,11 @@ VectorTrackContainerBase::VectorTrackContainerBase(
       m_params{other.m_params},
       m_cov{other.m_cov},
       m_referenceSurfaces{other.m_referenceSurfaces},
-      m_referenceSurfaceLists{other.m_referenceSurfaceLists},
-      m_referenceParameterLists{other.m_referenceParameterLists},
-      m_referenceCovarianceLists{other.m_referenceCovarianceLists},
-      m_referenceReachedLists{other.m_referenceReachedLists},
+      m_referenceSurfaceReached{other.m_referenceSurfaceReached},
+      m_secondaryReferenceSurfaces{other.m_secondaryReferenceSurfaces},
+      m_secondaryReferenceParameters{other.m_secondaryReferenceParameters},
+      m_secondaryReferenceCovariances{other.m_secondaryReferenceCovariances},
+      m_secondaryReferenceReached{other.m_secondaryReferenceReached},
       m_nMeasurements{other.m_nMeasurements},
       m_nHoles{other.m_nHoles},
       m_chi2{other.m_chi2},
@@ -53,11 +54,12 @@ VectorTrackContainer::IndexType VectorTrackContainer::addTrack_impl() {
   m_params.emplace_back();
   m_cov.emplace_back();
   m_referenceSurfaces.emplace_back();
+  m_referenceSurfaceReached.push_back(false);
 
-  m_referenceSurfaceLists.emplace_back();
-  m_referenceParameterLists.emplace_back();
-  m_referenceCovarianceLists.emplace_back();
-  m_referenceReachedLists.emplace_back();
+  m_secondaryReferenceSurfaces.emplace_back();
+  m_secondaryReferenceParameters.emplace_back();
+  m_secondaryReferenceCovariances.emplace_back();
+  m_secondaryReferenceReached.emplace_back();
 
   m_nMeasurements.emplace_back();
   m_nHoles.emplace_back();
@@ -94,11 +96,12 @@ void VectorTrackContainer::removeTrack_impl(IndexType itrack) {
   erase(m_params);
   erase(m_cov);
   erase(m_referenceSurfaces);
+  erase(m_referenceSurfaceReached);
 
-  erase(m_referenceSurfaceLists);
-  erase(m_referenceParameterLists);
-  erase(m_referenceCovarianceLists);
-  erase(m_referenceReachedLists);
+  erase(m_secondaryReferenceSurfaces);
+  erase(m_secondaryReferenceParameters);
+  erase(m_secondaryReferenceCovariances);
+  erase(m_secondaryReferenceReached);
 
   erase(m_nMeasurements);
   erase(m_nHoles);
@@ -143,11 +146,12 @@ void VectorTrackContainer::reserve(IndexType size) {
   m_params.reserve(size);
   m_cov.reserve(size);
   m_referenceSurfaces.reserve(size);
+  m_referenceSurfaceReached.reserve(size);
 
-  m_referenceSurfaceLists.reserve(size);
-  m_referenceParameterLists.reserve(size);
-  m_referenceCovarianceLists.reserve(size);
-  m_referenceReachedLists.reserve(size);
+  m_secondaryReferenceSurfaces.reserve(size);
+  m_secondaryReferenceParameters.reserve(size);
+  m_secondaryReferenceCovariances.reserve(size);
+  m_secondaryReferenceReached.reserve(size);
 
   m_nMeasurements.reserve(size);
   m_nHoles.reserve(size);
@@ -171,11 +175,12 @@ void VectorTrackContainer::clear() {
   m_params.clear();
   m_cov.clear();
   m_referenceSurfaces.clear();
+  m_referenceSurfaceReached.clear();
 
-  m_referenceSurfaceLists.clear();
-  m_referenceParameterLists.clear();
-  m_referenceCovarianceLists.clear();
-  m_referenceReachedLists.clear();
+  m_secondaryReferenceSurfaces.clear();
+  m_secondaryReferenceParameters.clear();
+  m_secondaryReferenceCovariances.clear();
+  m_secondaryReferenceReached.clear();
 
   m_nMeasurements.clear();
   m_nHoles.clear();
