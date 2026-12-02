@@ -181,8 +181,14 @@ struct KalmanFitterOptions {
   /// towards the first surface starts according to
   /// @c referenceSurfaceStrategy, each following surface is reached from the
   /// previous one, and the propagation terminates when the list is
-  /// exhausted. A surface that is not reached within its bounds is flagged as
-  /// missed and does not fail the fit. The first surface is the reference
+  /// exhausted. A surface that is not intersected is flagged as missed and
+  /// the traversal continues with the next surface. A surface that is reached
+  /// outside its bounds terminates the propagation, and it is flagged as
+  /// missed together with all the following surfaces. The surfaces are
+  /// therefore expected to be ordered along the propagation, such that
+  /// leaving the bounds of a surface means that the following surfaces cannot
+  /// be reached (e.g. bounds set to the transverse extent of the world).
+  /// Missed surfaces do not fail the fit. The first surface is the reference
   /// surface of the fitted track. Must not be set together with
   /// @c referenceSurface. With the reversed filtering, only a single
   /// reference surface is supported.
@@ -565,9 +571,10 @@ class KalmanFitter {
     ///
     /// The surfaces are targeted one after the other. Each surface is
     /// targeted without boundary check, and the bounds are checked once the
-    /// surface is reached. A surface that is not intersected or reached
-    /// outside its bounds is flagged as missed. The fitting is finished when
-    /// all the surfaces have been handled.
+    /// surface is reached. A surface that is not intersected is flagged as
+    /// missed. A surface reached outside its bounds terminates the traversal,
+    /// flagging it and all the following surfaces as missed. The fitting is
+    /// finished when all the surfaces have been handled.
     ///
     /// @tparam propagator_state_t is the type of Propagator state
     /// @tparam stepper_t Type of the stepper
@@ -661,9 +668,14 @@ class KalmanFitter {
                          << ") failed: " << res.error());
           }
         } else {
-          ACTS_VERBOSE("Reference surface " << iref << " ("
-                                            << surface->geometryId()
-                                            << ") reached outside its bounds");
+          // The following surfaces are not reached either, stop the traversal
+          ACTS_VERBOSE("Reference surface "
+                       << iref << " (" << surface->geometryId()
+                       << ") reached outside its bounds, the remaining "
+                       << referenceSurfaces.size() - iref - 1
+                       << " reference surfaces are not reached");
+          result.referenceSurfaceIndex = referenceSurfaces.size();
+          break;
         }
 
         ++result.referenceSurfaceIndex;
