@@ -38,6 +38,8 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace Acts {
 
@@ -167,6 +169,19 @@ struct KalmanFitterOptions {
   KalmanFitterTargetSurfaceStrategy referenceSurfaceStrategy =
       KalmanFitterTargetSurfaceStrategy::firstOrLast;
 
+  /// The additional reference surfaces
+  ///
+  /// If not empty, the surfaces are traversed in the given order after the
+  /// smoothing and the fit is expressed at each of them. The propagation
+  /// towards the first surface starts according to
+  /// @c referenceSurfaceStrategy, each following surface is reached from the
+  /// previous one, and the propagation terminates when the list is
+  /// exhausted. A surface that is not reached within its bounds is flagged as
+  /// missed and does not fail the fit. The first surface also provides the
+  /// track parameters at the reference surface, so @c referenceSurface is
+  /// ignored. Not supported together with the reversed filtering.
+  std::vector<const Surface*> referenceSurfaces;
+
   /// Whether to consider multiple scattering
   bool multipleScattering = true;
 
@@ -207,6 +222,17 @@ struct KalmanFitterResult {
 
   /// The optional Parameters at the provided surface
   std::optional<BoundTrackParameters> fittedParameters;
+
+  /// The optional Parameters at the additional reference surfaces, unset if
+  /// the surface was missed
+  std::vector<std::optional<BoundTrackParameters>> fittedReferenceParameters;
+
+  /// Index of the additional reference surface currently targeted
+  std::size_t referenceSurfaceIndex = 0;
+
+  /// Indicator if the propagation direction towards the currently targeted
+  /// additional reference surface has been set
+  bool referenceSurfaceTargeted = false;
 
   /// Counter for states with non-outlier measurements
   std::size_t measurementStates = 0;
@@ -305,6 +331,9 @@ class KalmanFitter {
     /// Strategy to propagate to target surface
     KalmanFitterTargetSurfaceStrategy targetSurfaceStrategy =
         KalmanFitterTargetSurfaceStrategy::firstOrLast;
+
+    /// The additional reference surfaces to traverse after the smoothing
+    std::vector<const Surface*> referenceSurfaces;
 
     /// Allows retrieving measurements for a surface
     const std::map<GeometryIdentifier, SourceLink>* inputMeasurements = nullptr;
@@ -447,6 +476,26 @@ class KalmanFitter {
                              MaterialUpdateStage::FullUpdate);
         }
 
+        if (!referenceSurfaces.empty()) {
+          // Traverse the additional reference surfaces
+          if (result.reversed) {
+            ACTS_ERROR(
+                "Additional reference surfaces are not supported with the "
+                "reversed filtering");
+            result.result =
+                Result<void>(KalmanFitterError::ReversePropagationFailed);
+            result.finished = true;
+            return;
+          }
+          auto res = reachReferenceSurfaces(state, stepper, navigator, result);
+          if (!res.ok()) {
+            ACTS_ERROR("Error in reaching the reference surfaces: "
+                       << res.error());
+            result.result = res.error();
+          }
+          return;
+        }
+
         if (targetReached.surface == nullptr) {
           // If no target surface provided:
           // -> Return an error when using reversed filtering mode
@@ -499,6 +548,122 @@ class KalmanFitter {
           result.finished = true;
         }
       }
+    }
+
+    /// @brief Kalman actor operation: traverse the additional reference
+    /// surfaces
+    ///
+    /// The surfaces are targeted one after the other. Each surface is
+    /// targeted without boundary check, and the bounds are checked once the
+    /// surface is reached. A surface that is not intersected or reached
+    /// outside its bounds is flagged as missed. The fitting is finished when
+    /// all the surfaces have been handled.
+    ///
+    /// @tparam propagator_state_t is the type of Propagator state
+    /// @tparam stepper_t Type of the stepper
+    /// @tparam navigator_t Type of the navigator
+    ///
+    /// @param state is the mutable propagator state object
+    /// @param stepper The stepper in use
+    /// @param navigator The navigator in use
+    /// @param result is the mutable result state object
+    template <typename propagator_state_t, typename stepper_t,
+              typename navigator_t>
+    Result<void> reachReferenceSurfaces(propagator_state_t& state,
+                                        const stepper_t& stepper,
+                                        const navigator_t& navigator,
+                                        result_type& result) const {
+      assert(result.fittedReferenceParameters.size() ==
+                 referenceSurfaces.size() &&
+             "Reference parameters not prepared");
+
+      while (result.referenceSurfaceIndex < referenceSurfaces.size()) {
+        const std::size_t iref = result.referenceSurfaceIndex;
+        const Surface* surface = referenceSurfaces.at(iref);
+
+        // Set the propagation direction towards the targeted surface
+        if (!result.referenceSurfaceTargeted) {
+          const auto intersection =
+              surface
+                  ->intersect(state.geoContext, stepper.position(state.stepping),
+                              state.options.direction *
+                                  stepper.direction(state.stepping),
+                              BoundaryTolerance::Infinite(),
+                              state.options.surfaceTolerance)
+                  .closest();
+          if (!intersection.isValid()) {
+            ACTS_VERBOSE("Reference surface " << iref << " ("
+                                              << surface->geometryId()
+                                              << ") is not intersected");
+            ++result.referenceSurfaceIndex;
+            continue;
+          }
+          if (intersection.status() != Intersection3D::Status::onSurface &&
+              intersection.pathLength() < 0) {
+            ACTS_VERBOSE(
+                "Reverse navigation direction for reaching the reference "
+                "surface "
+                << iref);
+            state.options.direction = state.options.direction.invert();
+
+            // Reset the navigation state to the new direction
+            auto navigationOptions = state.navigation.options;
+            navigationOptions.startSurface =
+                navigator.currentSurface(state.navigation);
+            navigationOptions.targetSurface = nullptr;
+            state.navigation = navigator.makeState(navigationOptions);
+            navigator.initialize(state, stepper);
+          }
+          result.referenceSurfaceTargeted = true;
+        }
+
+        // Check if the targeted surface is reached, otherwise constrain the
+        // step size towards it and continue the propagation
+        SurfaceReached referenceReached{std::numeric_limits<double>::lowest()};
+        referenceReached.surface = surface;
+        referenceReached.boundaryTolerance = BoundaryTolerance::Infinite();
+        if (!referenceReached(state, stepper, navigator, logger())) {
+          return Result<void>::success();
+        }
+
+        if (surface->isOnSurface(state.geoContext,
+                                 stepper.position(state.stepping),
+                                 stepper.direction(state.stepping),
+                                 BoundaryTolerance::None(),
+                                 state.options.surfaceTolerance)) {
+          // Transport & bind the parameter to the reference surface
+          auto res =
+              stepper.boundState(state.stepping, *surface, true,
+                                 freeToBoundCorrection);
+          if (res.ok()) {
+            ACTS_VERBOSE("Reference surface " << iref << " ("
+                                              << surface->geometryId()
+                                              << ") reached");
+            result.fittedReferenceParameters.at(iref) =
+                std::get<BoundTrackParameters>(*res);
+            // The first reference surface provides the fitted parameters
+            if (iref == 0) {
+              result.fittedParameters = result.fittedReferenceParameters.at(0);
+            }
+          } else {
+            ACTS_WARNING("Binding to the reference surface "
+                         << iref << " (" << surface->geometryId()
+                         << ") failed: " << res.error());
+          }
+        } else {
+          ACTS_VERBOSE("Reference surface " << iref << " ("
+                                            << surface->geometryId()
+                                            << ") reached outside its bounds");
+        }
+
+        ++result.referenceSurfaceIndex;
+        result.referenceSurfaceTargeted = false;
+      }
+
+      // Remember the track fitting is done
+      result.finished = true;
+
+      return Result<void>::success();
     }
 
     /// @brief Kalman actor operation: reverse direction
@@ -960,7 +1125,7 @@ class KalmanFitter {
             ->intersect(
                 state.geoContext, freeVector.segment<3>(eFreePos0),
                 state.options.direction * freeVector.segment<3>(eFreeDir0),
-                BoundaryTolerance::None(), state.options.surfaceTolerance)
+                targetReached.boundaryTolerance, state.options.surfaceTolerance)
             .closest();
       };
 
@@ -1135,6 +1300,14 @@ class KalmanFitter {
     kalmanActor.inputMeasurements = &inputMeasurements;
     kalmanActor.targetReached.surface = kfOptions.referenceSurface;
     kalmanActor.targetSurfaceStrategy = kfOptions.referenceSurfaceStrategy;
+    kalmanActor.referenceSurfaces = kfOptions.referenceSurfaces;
+    if (!kfOptions.referenceSurfaces.empty()) {
+      // The first additional reference surface is targeted after the
+      // smoothing, the bounds are checked when it is reached
+      kalmanActor.targetReached.surface = kfOptions.referenceSurfaces.front();
+      kalmanActor.targetReached.boundaryTolerance =
+          BoundaryTolerance::Infinite();
+    }
     kalmanActor.multipleScattering = kfOptions.multipleScattering;
     kalmanActor.energyLoss = kfOptions.energyLoss;
     kalmanActor.reversedFiltering = kfOptions.reversedFiltering;
@@ -1147,6 +1320,7 @@ class KalmanFitter {
 
     return fit_impl<start_parameters_t, PropagatorOptions, KalmanResult,
                     track_container_t, holder_t>(sParameters, propagatorOptions,
+                                                 kfOptions.referenceSurfaces,
                                                  trackContainer);
   }
 
@@ -1225,6 +1399,14 @@ class KalmanFitter {
     kalmanActor.inputMeasurements = &inputMeasurements;
     kalmanActor.targetReached.surface = kfOptions.referenceSurface;
     kalmanActor.targetSurfaceStrategy = kfOptions.referenceSurfaceStrategy;
+    kalmanActor.referenceSurfaces = kfOptions.referenceSurfaces;
+    if (!kfOptions.referenceSurfaces.empty()) {
+      // The first additional reference surface is targeted after the
+      // smoothing, the bounds are checked when it is reached
+      kalmanActor.targetReached.surface = kfOptions.referenceSurfaces.front();
+      kalmanActor.targetReached.boundaryTolerance =
+          BoundaryTolerance::Infinite();
+    }
     kalmanActor.multipleScattering = kfOptions.multipleScattering;
     kalmanActor.energyLoss = kfOptions.energyLoss;
     kalmanActor.reversedFiltering = kfOptions.reversedFiltering;
@@ -1238,6 +1420,7 @@ class KalmanFitter {
 
     return fit_impl<start_parameters_t, PropagatorOptions, KalmanResult,
                     track_container_t, holder_t>(sParameters, propagatorOptions,
+                                                 kfOptions.referenceSurfaces,
                                                  trackContainer);
   }
 
@@ -1253,6 +1436,7 @@ class KalmanFitter {
   ///
   /// @param sParameters The initial track parameters
   /// @param propagatorOptions The Propagator Options
+  /// @param referenceSurfaces The additional reference surfaces
   /// @param trackContainer Input track container storage to append into
   ///
   /// @return the output as an output track
@@ -1262,6 +1446,7 @@ class KalmanFitter {
   auto fit_impl(
       const start_parameters_t& sParameters,
       const propagator_options_t& propagatorOptions,
+      const std::vector<const Surface*>& referenceSurfaces,
       TrackContainer<track_container_t, traj_t, holder_t>& trackContainer) const
       -> Result<typename TrackContainer<track_container_t, traj_t,
                                         holder_t>::TrackProxy> {
@@ -1271,6 +1456,7 @@ class KalmanFitter {
     auto& kalmanResult =
         propagatorState.template get<KalmanFitterResult<traj_t>>();
     kalmanResult.fittedStates = &trackContainer.trackStateContainer();
+    kalmanResult.fittedReferenceParameters.resize(referenceSurfaces.size());
 
     // Run the fitter
     auto result = m_propagator.propagate(propagatorState);
@@ -1300,6 +1486,19 @@ class KalmanFitter {
       track.parameters() = params.parameters();
       track.covariance() = params.covariance().value();
       track.setReferenceSurface(params.referenceSurface().getSharedPtr());
+    }
+
+    // Record all the additional reference surfaces, flagging the missed ones
+    for (std::size_t iref = 0; iref < referenceSurfaces.size(); ++iref) {
+      std::size_t itrackRef =
+          track.addReferenceSurface(referenceSurfaces.at(iref)->getSharedPtr());
+      const auto& refParams = kalmanResult.fittedReferenceParameters.at(iref);
+      if (refParams.has_value()) {
+        track.referenceParametersAt(itrackRef) = refParams->parameters();
+        track.referenceCovarianceAt(itrackRef) =
+            refParams->covariance().value();
+        track.setReferenceSurfaceReached(itrackRef, true);
+      }
     }
 
     calculateTrackQuantities(track);
