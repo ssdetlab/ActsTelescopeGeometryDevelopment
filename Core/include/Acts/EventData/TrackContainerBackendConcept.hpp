@@ -42,6 +42,24 @@ concept ConstTrackContainerBackend =
 
       { cv.referenceSurface_impl(itrack) } -> std::same_as<const Surface*>;
 
+      { cv.nReferenceSurfaces_impl(itrack) } -> std::same_as<std::size_t>;
+
+      {
+        cv.referenceSurfaceAt_impl(itrack, std::size_t{})
+      } -> std::same_as<const Surface*>;
+
+      {
+        cv.referenceParametersAt_impl(itrack, std::size_t{})
+      } -> std::same_as<detail::ConstParameters>;
+
+      {
+        cv.referenceCovarianceAt_impl(itrack, std::size_t{})
+      } -> std::same_as<detail::ConstCovariance>;
+
+      {
+        cv.referenceSurfaceReached_impl(itrack, std::size_t{})
+      } -> std::same_as<bool>;
+
       {
         cv.particleHypothesis_impl(itrack)
       } -> std::same_as<ParticleHypothesis>;
@@ -79,6 +97,22 @@ concept MutableTrackContainerBackend =
       { v.reserve(itrack) };
 
       { v.setReferenceSurface_impl(itrack, sharedSurface) };
+
+      {
+        v.addReferenceSurface_impl(itrack, sharedSurface)
+      } -> std::same_as<std::size_t>;
+
+      { v.clearReferenceSurfaces_impl(itrack) };
+
+      {
+        v.referenceParametersAt_impl(itrack, std::size_t{})
+      } -> std::same_as<detail::Parameters>;
+
+      {
+        v.referenceCovarianceAt_impl(itrack, std::size_t{})
+      } -> std::same_as<detail::Covariance>;
+
+      { v.setReferenceSurfaceReached_impl(itrack, std::size_t{}, bool{}) };
 
       {
         v.setParticleHypothesis_impl(
