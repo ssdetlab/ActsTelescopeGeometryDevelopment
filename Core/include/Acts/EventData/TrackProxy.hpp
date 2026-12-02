@@ -308,6 +308,9 @@ class TrackProxy {
   // NOLINTBEGIN(performance-unnecessary-value-param)
   // looks like a false-positive. clang-tidy believes `srf` is not movable.
   /// Set a new reference surface for this track
+  /// @note The reference surface is the first entry of the reference
+  ///       surfaces and is marked as reached. Setting a null surface removes
+  ///       all the reference surfaces.
   /// @param srf The surface to set
   void setReferenceSurface(std::shared_ptr<const Surface> srf)
     requires(!ReadOnly)
@@ -357,27 +360,31 @@ class TrackProxy {
     return m_container->covariance(m_index);
   }
 
-  /// Get the number of additional reference surfaces of the track
-  /// @note The additional reference surfaces are independent of the
-  ///       reference surface returned by @c referenceSurface()
-  /// @return the number of additional reference surfaces
+  /// Get the number of reference surfaces of the track
+  /// @note The first reference surface is the one returned by
+  ///       @c referenceSurface(), its parameters and covariance are the ones
+  ///       returned by @c parameters() and @c covariance(). A track without
+  ///       reference surface has no reference surfaces.
+  /// @return the number of reference surfaces
   std::size_t nReferenceSurfaces() const {
     return m_container->container().nReferenceSurfaces_impl(m_index);
   }
 
-  /// Get an additional reference surface of the track
-  /// @param iref The index of the additional reference surface
-  /// @return the additional reference surface
+  /// Get an reference surface of the track
+  /// @param iref The index of the reference surface
+  /// @return the reference surface
   const Surface& referenceSurfaceAt(std::size_t iref) const {
     return *m_container->container().referenceSurfaceAt_impl(m_index, iref);
   }
 
   // NOLINTBEGIN(performance-unnecessary-value-param)
   // looks like a false-positive. clang-tidy believes `srf` is not movable.
-  /// Append an additional reference surface to the track. The parameters and
-  /// covariance at it are zero-initialized and it is marked as not reached.
+  /// Append a reference surface to the track. The parameters and covariance
+  /// at it are zero-initialized and it is marked as not reached. If the track
+  /// has no reference surface, the appended surface becomes the reference
+  /// surface returned by @c referenceSurface().
   /// @param srf The surface to append
-  /// @return the index of the appended additional reference surface
+  /// @return the index of the appended reference surface
   std::size_t addReferenceSurface(std::shared_ptr<const Surface> srf)
     requires(!ReadOnly)
   {
@@ -386,33 +393,34 @@ class TrackProxy {
   }
   // NOLINTEND(performance-unnecessary-value-param)
 
-  /// Remove all additional reference surfaces of the track
+  /// Remove all reference surfaces of the track, including the one returned
+  /// by @c referenceSurface()
   void clearReferenceSurfaces()
     requires(!ReadOnly)
   {
     m_container->container().clearReferenceSurfaces_impl(m_index);
   }
 
-  /// Get the parameters of the track at an additional reference surface.
+  /// Get the parameters of the track at an reference surface.
   /// Const version
-  /// @param iref The index of the additional reference surface
+  /// @param iref The index of the reference surface
   /// @return Proxy vector for the parameters
   ConstParameters referenceParametersAt(std::size_t iref) const {
     return m_container->container().referenceParametersAt_impl(m_index, iref);
   }
 
-  /// Get the covariance of the track at an additional reference surface.
+  /// Get the covariance of the track at an reference surface.
   /// Const version
-  /// @param iref The index of the additional reference surface
+  /// @param iref The index of the reference surface
   /// @return Proxy matrix for the covariance
   ConstCovariance referenceCovarianceAt(std::size_t iref) const {
     return m_container->container().referenceCovarianceAt_impl(m_index, iref);
   }
 
-  /// Get the parameters of the track at an additional reference surface.
+  /// Get the parameters of the track at an reference surface.
   /// Mutable version
   /// @note Only available if the track proxy is not read-only
-  /// @param iref The index of the additional reference surface
+  /// @param iref The index of the reference surface
   /// @return Proxy vector for the parameters
   Parameters referenceParametersAt(std::size_t iref)
     requires(!ReadOnly)
@@ -420,10 +428,10 @@ class TrackProxy {
     return m_container->container().referenceParametersAt_impl(m_index, iref);
   }
 
-  /// Get the covariance of the track at an additional reference surface.
+  /// Get the covariance of the track at an reference surface.
   /// Mutable version
   /// @note Only available if the track proxy is not read-only
-  /// @param iref The index of the additional reference surface
+  /// @param iref The index of the reference surface
   /// @return Proxy matrix for the covariance
   Covariance referenceCovarianceAt(std::size_t iref)
     requires(!ReadOnly)
@@ -431,17 +439,17 @@ class TrackProxy {
     return m_container->container().referenceCovarianceAt_impl(m_index, iref);
   }
 
-  /// Returns whether the track reached an additional reference surface, i.e.
+  /// Returns whether the track reached an reference surface, i.e.
   /// whether the parameters and covariance at it are valid
-  /// @param iref The index of the additional reference surface
+  /// @param iref The index of the reference surface
   /// @return whether the surface was reached
   bool referenceSurfaceReached(std::size_t iref) const {
     return m_container->container().referenceSurfaceReached_impl(m_index,
                                                                  iref);
   }
 
-  /// Set whether the track reached an additional reference surface
-  /// @param iref The index of the additional reference surface
+  /// Set whether the track reached an reference surface
+  /// @param iref The index of the reference surface
   /// @param reached Whether the surface was reached
   void setReferenceSurfaceReached(std::size_t iref, bool reached)
     requires(!ReadOnly)
@@ -800,18 +808,15 @@ class TrackProxy {
     setParticleHypothesis(other.particleHypothesis());
 
     if (other.hasReferenceSurface()) {
-      setReferenceSurface(other.referenceSurface().getSharedPtr());
-      parameters() = other.parameters();
-      covariance() = other.covariance();
-    }
-
-    clearReferenceSurfaces();
-    for (std::size_t iref = 0; iref < other.nReferenceSurfaces(); ++iref) {
-      std::size_t idst =
-          addReferenceSurface(other.referenceSurfaceAt(iref).getSharedPtr());
-      referenceParametersAt(idst) = other.referenceParametersAt(iref);
-      referenceCovarianceAt(idst) = other.referenceCovarianceAt(iref);
-      setReferenceSurfaceReached(idst, other.referenceSurfaceReached(iref));
+      // The first reference surface is the reference surface of the track
+      clearReferenceSurfaces();
+      for (std::size_t iref = 0; iref < other.nReferenceSurfaces(); ++iref) {
+        std::size_t idst =
+            addReferenceSurface(other.referenceSurfaceAt(iref).getSharedPtr());
+        referenceParametersAt(idst) = other.referenceParametersAt(iref);
+        referenceCovarianceAt(idst) = other.referenceCovarianceAt(iref);
+        setReferenceSurfaceReached(idst, other.referenceSurfaceReached(iref));
+      }
     }
 
     nMeasurements() = other.nMeasurements();
@@ -967,10 +972,10 @@ class TrackProxy {
                                 covariance(), particleHypothesis());
   }
 
-  /// Return the track parameters at an additional reference surface
+  /// Return the track parameters at a reference surface
   /// @note The parameters are created on the fly
   /// @note The parameters are only valid if the surface was reached
-  /// @param iref The index of the additional reference surface
+  /// @param iref The index of the reference surface
   /// @return the track parameters
   BoundTrackParameters createParametersAtReference(std::size_t iref) const {
     return BoundTrackParameters(referenceSurfaceAt(iref).getSharedPtr(),
